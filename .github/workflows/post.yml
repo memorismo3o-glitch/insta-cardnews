@@ -1,0 +1,33 @@
+name: 카드뉴스 자동 업로드
+
+on:
+  schedule:
+    - cron: "0 1 * * *"  # 매일 10:00 KST(01:00 UTC)에 확인 → 마지막 게시 후 3일 지났을 때만 올림
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "3일 안 지나도 지금 바로 올리기"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency: post
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+      - run: pip install -r requirements.txt
+      - run: python post.py
+        env:
+          SHEET_CSV_URL: ${{ secrets.SHEET_CSV_URL }}
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          FORCE: ${{ inputs.force }}
