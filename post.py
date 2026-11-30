@@ -1,7 +1,7 @@
 """구글 시트의 다음 글 한 줄을 카드뉴스 이미지로 만들어 인스타그램에 캐러셀로 올린다.
 
 시트 열: 제목 | 카드1 ... 카드9 | 캡션   (한 줄 = 게시물 하나, 위에서부터 순서대로 올림)
-사용: python post.py                 # 3일 지났으면 올림
+사용: python post.py                 # 오늘 아직 안 올렸으면 올림
       python post.py --render-only   # 이미지만 만들어 보기 (업로드 안 함)
 """
 import csv, datetime as dt, io, json, os, subprocess, sys, time
@@ -10,7 +10,7 @@ from pathlib import Path
 import requests
 from PIL import Image, ImageDraw, ImageFont
 
-EVERY_DAYS = 3
+EVERY_DAYS = 1  # 며칠마다 올릴지 (1 = 매일)
 KST = dt.timezone(dt.timedelta(hours=9))
 W, H, PAD = 1080, 1350, 90
 BG, FG, ACCENT = "#111827", "#F9FAFB", "#FBBF24"

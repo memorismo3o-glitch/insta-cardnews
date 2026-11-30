@@ -4,9 +4,9 @@ import post
 
 d = dt.date(2026, 12, 10)
 assert post.is_due(None, d)
-assert post.is_due("2026-12-07", d)        # 3일 지남
-assert not post.is_due("2026-12-08", d)    # 2일
-assert post.is_due("2026-11-29", dt.date(2026, 12, 2))  # 월 넘어가도 OK
+assert post.is_due("2026-12-09", d)        # 어제 올림 → 오늘 올림
+assert not post.is_due("2026-12-10", d)    # 오늘 이미 올림 → 건너뜀
+assert post.is_due("2026-11-30", dt.date(2026, 12, 1))  # 월 넘어가도 OK
 
 draw = ImageDraw.Draw(Image.new("RGB", (10, 10)))
 f = post.font(56)
