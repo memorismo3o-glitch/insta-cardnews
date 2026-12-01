@@ -86,7 +86,8 @@ def push(paths, msg):
     git("config", "user.name", "github-actions[bot]")
     git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
     git("add", *map(str, paths))
-    git("commit", "-m", msg)
+    if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:  # 실패 후 재시도면 같은 파일이 이미 저장돼 있음
+        git("commit", "-m", msg)
     git("pull", "--rebase")  # 실행 중에 사진 폴더가 새로 올라왔어도 충돌 없이
     git("push")
     return git("rev-parse", "HEAD")

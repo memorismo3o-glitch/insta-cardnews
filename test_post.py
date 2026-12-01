@@ -34,4 +34,22 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sizes == [(1080, 565), (1080, 1350)], sizes          # 파노라마는 1.91:1, 세로는 4:5로 잘림
     assert all(Image.open(p).format == "JPEG" for p in out)
     os.chdir(HERE)  # 윈도우는 폴더 안에 있으면 임시 폴더를 못 지움
+
+# 같은 날 재시도: 이미 저장된 사진을 다시 push 해도 실패하지 않아야 함
+import subprocess
+with tempfile.TemporaryDirectory() as tmp:
+    run = lambda *a: subprocess.run(a, cwd=tmp, check=True, capture_output=True)
+    run("git", "init", "-q", "--bare", "remote.git")
+    run("git", "clone", "-q", "remote.git", "work")
+    os.chdir(Path(tmp, "work"))
+    try:
+        Path("seed").write_text("x")
+        post.git("add", "seed"); post.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed")
+        post.git("push", "-q", "-u", "origin", "HEAD")  # 실제 저장소처럼 원격 브랜치가 있는 상태
+        Path("a.jpg").write_text("x")
+        sha1 = post.push([Path("a.jpg")], "first")
+        sha2 = post.push([Path("a.jpg")], "retry")   # 바뀐 게 없음
+        assert sha1 == sha2
+    finally:
+        os.chdir(HERE)
 print("ok")
