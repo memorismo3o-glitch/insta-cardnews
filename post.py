@@ -1,120 +1,76 @@
-"""구글 시트의 다음 글 한 줄을 카드뉴스 이미지로 만들어 인스타그램에 캐러셀로 올린다.
+"""'올릴것' 폴더의 다음 게시물 폴더 하나를 인스타그램에 캐러셀로 올린다.
 
-시트 열: 제목 | 카드1 ... | 이미지1 ... | 캡션   (한 줄 = 게시물 하나, 위에서부터 순서대로 올림)
-  카드/이미지 열은 시트에 놓인 순서대로 한 장씩 들어감. 이미지 칸에는 이미지 주소(드라이브 공유 링크 가능)를 적음.
-사용: python post.py                 # 오늘 아직 안 올렸으면 올림
-      python post.py --render-only   # 이미지만 만들어 보기 (업로드 안 함)
+올릴것/
+  01_대구가을여행/
+     1.jpg 2.jpg ...   ← 파일 이름 순서대로 (최대 10장)
+     캡션.txt          ← 캡션 (없으면 캡션 없이)
+게시물 폴더는 이름 순서대로 하루에 하나씩 올라가고, 올린 폴더 이름은 state.json에 기록된다.
+
+사용: python post.py             # 오늘 아직 안 올렸으면 올림
+      python post.py --preview   # 다음에 올라갈 사진을 preview/ 에 변환만 해 봄 (업로드 안 함)
 """
-import csv, datetime as dt, io, json, os, re, subprocess, sys, time
+import datetime as dt, json, os, re, subprocess, sys, time
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageOps
 
 EVERY_DAYS = 1  # 며칠마다 올릴지 (1 = 매일)
 KST = dt.timezone(dt.timedelta(hours=9))
-W, H, PAD = 1080, 1350, 90
-BG, FG, ACCENT = "#111827", "#F9FAFB", "#FBBF24"
-FONTS = [os.environ.get("FONT_PATH", ""),
-         "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",  # GitHub Actions (fonts-noto-cjk)
-         "C:/Windows/Fonts/malgunbd.ttf"]                         # 내 PC
-API = "https://graph.facebook.com/v27.0"  # 페이스북 페이지 연동 방식 (페이지 토큰은 만료 없음)
+POSTS = Path("올릴것")
 STATE = Path("state.json")
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+MAX_W = 1080
+API = "https://graph.facebook.com/v27.0"  # 페이스북 페이지 연동 방식 (페이지 토큰은 만료 없음)
 
 
-def font(size):
-    for p in FONTS:
-        if p and Path(p).exists():
-            return ImageFont.truetype(p, size, index=1 if p.endswith(".ttc") else 0)  # ttc 1번 = 한국어
-    sys.exit("한글 폰트를 못 찾았습니다. FONT_PATH 환경변수에 폰트 경로를 넣어 주세요.")
+def natural_key(p):
+    # 1, 2, 10 순서가 되도록 (그냥 정렬하면 1, 10, 2)
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", p.name)]
 
 
-def wrap(draw, text, f, width):
-    lines = []
-    for para in text.strip().split("\n"):
-        line = ""
-        for word in para.split(" "):
-            cand = f"{line} {word}".strip()
-            if draw.textlength(cand, font=f) <= width:
-                line = cand
-                continue
-            if line:
-                lines.append(line)
-            line = ""
-            for ch in word:  # 한 줄보다 긴 단어는 글자 단위로 자름
-                if draw.textlength(line + ch, font=f) > width:
-                    lines.append(line)
-                    line = ""
-                line += ch
-        lines.append(line)
-    return lines
+def next_post(state):
+    folders = sorted((p for p in POSTS.iterdir() if p.is_dir()), key=natural_key) if POSTS.exists() else []
+    return next((f for f in folders if f.name not in state["posted"]), None)
 
 
-def render(text, path, size, footer, cover=False):
-    img = Image.new("RGB", (W, H), BG)
-    d = ImageDraw.Draw(img)
-    while True:  # 글이 길면 칸에 맞을 때까지 글씨를 줄임
-        f = font(size)
-        lines = wrap(d, text, f, W - 2 * PAD)
-        lh = int(size * 1.45)
-        if lh * len(lines) <= H - 2 * PAD - 120 or size <= 28:
-            break
-        size -= 4
-    y = (H - lh * len(lines)) // 2
-    if cover:
-        d.rectangle([PAD, y - 60, PAD + 120, y - 44], fill=ACCENT)
-    for ln in lines:
-        d.text((PAD, y), ln, font=f, fill=FG)
-        y += lh
-    d.text((PAD, H - PAD), footer, font=font(32), fill=ACCENT, anchor="ls")
-    img.save(path, "JPEG", quality=92)  # 인스타 API는 JPEG만 받음
+def read_post(folder):
+    images = sorted((p for p in folder.iterdir() if p.suffix.lower() in IMAGE_EXT), key=natural_key)
+    if not images:
+        sys.exit(f"'{folder.name}' 폴더에 사진이 없습니다. (jpg/png/webp)")
+    if len(images) > 10:
+        sys.exit(f"'{folder.name}' 폴더 사진이 {len(images)}장입니다. 인스타는 최대 10장까지라 줄여 주세요.")
+    cap = folder / "캡션.txt"
+    return images, cap.read_text("utf-8-sig").strip() if cap.exists() else ""
 
 
-def drive_direct(url):
-    # 드라이브 공유 링크(file/d/ID/view, open?id=ID)를 실제 파일 주소로 바꿈
-    m = re.search(r"drive\.google\.com/(?:file/d/|open\?id=|uc\?(?:.*&)?id=)([\w-]+)", url)
-    return f"https://drive.google.com/uc?export=download&id={m.group(1)}" if m else url
+def clamp_ratio(w, h):
+    # 인스타 허용 비율(가로/세로)은 4:5(0.8) ~ 1.91:1. 벗어나면 앱처럼 가운데를 잘라 맞춤
+    return min(max(w / h, 0.8), 1.91)
 
 
-def render_image(url, path, footer):
+def to_jpeg(src, dst):
     try:
-        r = requests.get(drive_direct(url), timeout=60)
-        r.raise_for_status()
-        photo = Image.open(io.BytesIO(r.content)).convert("RGB")
-    except Exception as e:  # 사진 없이 올라가면 안 되므로 게시 전체를 멈춤
-        sys.exit(f"이미지를 가져오지 못했습니다: {url}\n({e})\n드라이브라면 '링크가 있는 모든 사용자'로 공유했는지 확인하세요.")
-    photo = ImageOps.contain(photo, (W, H - 2 * PAD))  # 잘리지 않게 비율 유지
-    img = Image.new("RGB", (W, H), BG)
-    img.paste(photo, ((W - photo.width) // 2, PAD // 2 + (H - 2 * PAD - photo.height) // 2))
-    ImageDraw.Draw(img).text((PAD, H - PAD), footer, font=font(32), fill=ACCENT, anchor="ls")
-    img.save(path, "JPEG", quality=92)
+        img = ImageOps.exif_transpose(Image.open(src)).convert("RGB")  # 휴대폰 사진 회전 정보 반영
+    except Exception as e:
+        sys.exit(f"사진을 열 수 없습니다: {src}\n({e})\nHEIC 같은 형식이면 jpg로 저장해서 올려 주세요.")
+    ratio = clamp_ratio(*img.size)
+    if abs(ratio - img.width / img.height) > 0.001:
+        img = ImageOps.fit(img, (round(img.height * ratio), img.height) if ratio < img.width / img.height
+                           else (img.width, round(img.width / ratio)))  # 너무 넓으면 좌우, 너무 길면 위아래를 자름
+    if img.width > MAX_W:
+        img = img.resize((MAX_W, round(img.height * MAX_W / img.width)), Image.LANCZOS)
+    img.save(dst, "JPEG", quality=92)  # 인스타 API는 JPEG만 받음
 
 
-def load_rows(src):
-    text = requests.get(src, timeout=30).content.decode("utf-8-sig") if src.startswith("http") \
-        else Path(src).read_text("utf-8-sig")
-    rows = []
-    for r in csv.DictReader(io.StringIO(text)):
-        title = (r.get("제목") or "").strip()
-        if title:
-            slides = [("image" if k.startswith("이미지") else "text", v.strip())
-                      for k, v in r.items() if k and k.startswith(("카드", "이미지")) and v and v.strip()]
-            rows.append({"title": title, "slides": slides[:9], "caption": (r.get("캡션") or "").strip()})
-    return rows
-
-
-def make_cards(row, folder):
-    folder.mkdir(parents=True, exist_ok=True)
-    slides = [("text", row["title"])] + row["slides"]
+def convert_all(images, out):
+    out.mkdir(parents=True, exist_ok=True)
     paths = []
-    for i, (kind, value) in enumerate(slides, 1):
-        p = folder / f"{i:02d}.jpg"
-        footer = f"{i} / {len(slides)}"
-        if kind == "image":
-            render_image(value, p, footer)
-        else:
-            render(value, p, 84 if i == 1 else 56, footer, cover=i == 1)
-        paths.append(p)
+    for i, src in enumerate(images, 1):
+        dst = out / f"{i:02d}.jpg"
+        to_jpeg(src, dst)
+        paths.append(dst)
     return paths
 
 
@@ -131,6 +87,7 @@ def push(paths, msg):
     git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
     git("add", *map(str, paths))
     git("commit", "-m", msg)
+    git("pull", "--rebase")  # 실행 중에 사진 폴더가 새로 올라왔어도 충돌 없이
     git("push")
     return git("rev-parse", "HEAD")
 
@@ -162,32 +119,34 @@ def publish(urls, caption):
 
 
 def main():
-    src = os.environ.get("SHEET_CSV_URL") or "sample.csv"
-    if "--render-only" in sys.argv:
-        rows = load_rows(src)
-        for i, row in enumerate(rows, 1):
-            print(*make_cards(row, Path("preview") / f"{i:02d}"), sep="\n")
+    state = json.loads(STATE.read_text("utf-8")) if STATE.exists() else {"last_posted": None, "posted": []}
+    folder = next_post(state)
+    if "--preview" in sys.argv:
+        if not folder:
+            sys.exit("올릴 폴더가 없습니다.")
+        images, caption = read_post(folder)
+        print(*convert_all(images, Path("preview")), sep="\n")
+        print(f"캡션: {caption!r}")
         return
 
-    state = json.loads(STATE.read_text("utf-8")) if STATE.exists() else {"last_posted": None, "posted": []}
     today = dt.datetime.now(KST).date()
     if not is_due(state["last_posted"], today) and os.environ.get("FORCE") != "true":
-        print(f"아직 {EVERY_DAYS}일이 안 지남 (마지막 게시: {state['last_posted']})")
+        print(f"오늘은 이미 올렸습니다 (마지막 게시: {state['last_posted']})")
         return
-    row = next((r for r in load_rows(src) if r["title"] not in state["posted"]), None)
-    if not row:
-        print("시트에 아직 안 올린 글이 없습니다.")
+    if not folder:
+        print("'올릴것' 폴더에 아직 안 올린 게시물이 없습니다.")
         return
 
-    paths = make_cards(row, Path("cards") / today.isoformat())
-    sha = push(paths, f"카드 이미지 {today}: {row['title']}")
+    images, caption = read_post(folder)
+    paths = convert_all(images, Path("cards") / today.isoformat())
+    sha = push(paths, f"게시 이미지 {today}: {folder.name}")
     repo = os.environ["GITHUB_REPOSITORY"]
-    urls = [f"https://raw.githubusercontent.com/{repo}/{sha}/{p.as_posix()}" for p in paths]
-    media_id = publish(urls, row["caption"])
-    print(f"게시 완료: {row['title']} (media id {media_id})")
+    urls = [f"https://raw.githubusercontent.com/{repo}/{sha}/{quote(p.as_posix())}" for p in paths]
+    media_id = publish(urls, caption)
+    print(f"게시 완료: {folder.name} (media id {media_id})")
 
     state["last_posted"] = today.isoformat()
-    state["posted"].append(row["title"])
+    state["posted"].append(folder.name)
     STATE.write_text(json.dumps(state, ensure_ascii=False, indent=2), "utf-8")
     push([STATE], f"게시 기록 {today}")
 
