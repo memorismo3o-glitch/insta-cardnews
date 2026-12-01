@@ -1,14 +1,15 @@
 """구글 시트의 다음 글 한 줄을 카드뉴스 이미지로 만들어 인스타그램에 캐러셀로 올린다.
 
-시트 열: 제목 | 카드1 ... 카드9 | 캡션   (한 줄 = 게시물 하나, 위에서부터 순서대로 올림)
+시트 열: 제목 | 카드1 ... | 이미지1 ... | 캡션   (한 줄 = 게시물 하나, 위에서부터 순서대로 올림)
+  카드/이미지 열은 시트에 놓인 순서대로 한 장씩 들어감. 이미지 칸에는 이미지 주소(드라이브 공유 링크 가능)를 적음.
 사용: python post.py                 # 오늘 아직 안 올렸으면 올림
       python post.py --render-only   # 이미지만 만들어 보기 (업로드 안 함)
 """
-import csv, datetime as dt, io, json, os, subprocess, sys, time
+import csv, datetime as dt, io, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 EVERY_DAYS = 1  # 며칠마다 올릴지 (1 = 매일)
 KST = dt.timezone(dt.timedelta(hours=9))
@@ -69,6 +70,26 @@ def render(text, path, size, footer, cover=False):
     img.save(path, "JPEG", quality=92)  # 인스타 API는 JPEG만 받음
 
 
+def drive_direct(url):
+    # 드라이브 공유 링크(file/d/ID/view, open?id=ID)를 실제 파일 주소로 바꿈
+    m = re.search(r"drive\.google\.com/(?:file/d/|open\?id=|uc\?(?:.*&)?id=)([\w-]+)", url)
+    return f"https://drive.google.com/uc?export=download&id={m.group(1)}" if m else url
+
+
+def render_image(url, path, footer):
+    try:
+        r = requests.get(drive_direct(url), timeout=60)
+        r.raise_for_status()
+        photo = Image.open(io.BytesIO(r.content)).convert("RGB")
+    except Exception as e:  # 사진 없이 올라가면 안 되므로 게시 전체를 멈춤
+        sys.exit(f"이미지를 가져오지 못했습니다: {url}\n({e})\n드라이브라면 '링크가 있는 모든 사용자'로 공유했는지 확인하세요.")
+    photo = ImageOps.contain(photo, (W, H - 2 * PAD))  # 잘리지 않게 비율 유지
+    img = Image.new("RGB", (W, H), BG)
+    img.paste(photo, ((W - photo.width) // 2, PAD // 2 + (H - 2 * PAD - photo.height) // 2))
+    ImageDraw.Draw(img).text((PAD, H - PAD), footer, font=font(32), fill=ACCENT, anchor="ls")
+    img.save(path, "JPEG", quality=92)
+
+
 def load_rows(src):
     text = requests.get(src, timeout=30).content.decode("utf-8-sig") if src.startswith("http") \
         else Path(src).read_text("utf-8-sig")
@@ -76,18 +97,23 @@ def load_rows(src):
     for r in csv.DictReader(io.StringIO(text)):
         title = (r.get("제목") or "").strip()
         if title:
-            cards = [v.strip() for k, v in r.items() if k and k.startswith("카드") and v and v.strip()]
-            rows.append({"title": title, "cards": cards[:9], "caption": (r.get("캡션") or "").strip()})
+            slides = [("image" if k.startswith("이미지") else "text", v.strip())
+                      for k, v in r.items() if k and k.startswith(("카드", "이미지")) and v and v.strip()]
+            rows.append({"title": title, "slides": slides[:9], "caption": (r.get("캡션") or "").strip()})
     return rows
 
 
 def make_cards(row, folder):
     folder.mkdir(parents=True, exist_ok=True)
-    texts = [row["title"]] + row["cards"]
+    slides = [("text", row["title"])] + row["slides"]
     paths = []
-    for i, t in enumerate(texts, 1):
+    for i, (kind, value) in enumerate(slides, 1):
         p = folder / f"{i:02d}.jpg"
-        render(t, p, 84 if i == 1 else 56, f"{i} / {len(texts)}", cover=i == 1)
+        footer = f"{i} / {len(slides)}"
+        if kind == "image":
+            render_image(value, p, footer)
+        else:
+            render(value, p, 84 if i == 1 else 56, footer, cover=i == 1)
         paths.append(p)
     return paths
 
