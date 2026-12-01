@@ -98,7 +98,7 @@ def api(method, path, **params):
     r = requests.request(method, f"{API}/{path}", params=params if method == "GET" else None,
                          data=params if method == "POST" else None, timeout=60)
     if not r.ok:
-        sys.exit(f"Instagram API 오류 {r.status_code}: {r.text}")
+        sys.exit(f"Instagram API 오류 {r.status_code} ({method} {path}): {r.text}")
     return r.json()
 
 
