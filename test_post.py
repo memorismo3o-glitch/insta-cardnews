@@ -35,6 +35,30 @@ with tempfile.TemporaryDirectory() as tmp:
     assert all(Image.open(p).format == "JPEG" for p in out)
     os.chdir(HERE)  # 윈도우는 폴더 안에 있으면 임시 폴더를 못 지움
 
+# SVG 카드뉴스: 앱처럼 viewBox 420x525 + 1080x1350 크기, 한글 글자, webp 그림
+import base64, io
+buf = io.BytesIO(); Image.new("RGB", (40, 40), (255, 0, 0)).save(buf, "WEBP")
+webp = base64.b64encode(buf.getvalue()).decode()
+svg = f'''<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1080" height="1350" viewBox="0 0 420 525">
+<rect width="420" height="525" style="fill:#273251"/>
+<text x="28" y="95" fill="#ffffff" font-size="25" font-weight="700" font-family="Malgun Gothic,Noto Sans JP,Noto Sans KR,sans-serif">대구 탐험 카드뉴스</text>
+<image xlink:href="data:image/webp;base64,{webp}" x="210" y="300" width="100" height="100"/></svg>'''
+browser = next((b for b in post.BROWSERS if b and (post.shutil.which(b) or Path(b).exists())), None)
+if browser:
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp, "sns_01.svg"); src.write_text(svg, "utf-8")
+        assert post.svg_size(src) == (1080, 1350)
+        dst = Path(tmp, "01.jpg"); post.to_jpeg(src, dst)
+        img = Image.open(dst)
+        assert img.format == "JPEG" and img.size == (1080, 1350), img.size
+        r, g, b = img.getpixel((round(260 * 1080 / 420), round(350 * 1350 / 525)))  # webp 그림 가운데
+        assert r > 200 and g < 60 and b < 60, (r, g, b)
+        title = img.crop((70, 170, 900, 250)).convert("L")
+        assert title.getextrema()[1] > 200, "한글 제목이 그려지지 않음"   # 어두운 배경 위 흰 글자
+        assert not Path(tmp, "01.svg.png").exists()                   # 중간 PNG 정리됨
+else:
+    print("건너뜀: 크롬/엣지가 없어 SVG 시험을 하지 않음")
+
 # 같은 날 재시도: 이미 저장된 사진을 다시 push 해도 실패하지 않아야 함
 import subprocess
 with tempfile.TemporaryDirectory() as tmp:

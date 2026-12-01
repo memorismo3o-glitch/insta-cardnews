@@ -25,7 +25,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk  # SVG 카드뉴스 한글 글꼴
       - run: pip install -r requirements.txt
+      - run: python test_post.py  # 시험이 실패하면 게시하지 않음
       - run: python post.py
         env:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}

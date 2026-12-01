@@ -9,7 +9,8 @@
 사용: python post.py             # 오늘 아직 안 올렸으면 올림
       python post.py --preview   # 다음에 올라갈 사진을 preview/ 에 변환만 해 봄 (업로드 안 함)
 """
-import datetime as dt, json, os, re, subprocess, sys, time
+import datetime as dt, json, os, re, shutil, subprocess, sys, tempfile, time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote
 
@@ -20,7 +21,10 @@ EVERY_DAYS = 1  # 며칠마다 올릴지 (1 = 매일)
 KST = dt.timezone(dt.timedelta(hours=9))
 POSTS = Path("올릴것")
 STATE = Path("state.json")
-IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".svg"}
+BROWSERS = [os.environ.get("CHROME_PATH", ""), "google-chrome", "chromium", "chromium-browser", "chrome",
+            "C:/Program Files/Google/Chrome/Application/chrome.exe",
+            "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"]
 MAX_W = 1080
 API = "https://graph.facebook.com/v27.0"  # 페이스북 페이지 연동 방식 (페이지 토큰은 만료 없음)
 
@@ -38,7 +42,7 @@ def next_post(state):
 def read_post(folder):
     images = sorted((p for p in folder.iterdir() if p.suffix.lower() in IMAGE_EXT), key=natural_key)
     if not images:
-        sys.exit(f"'{folder.name}' 폴더에 사진이 없습니다. (jpg/png/webp)")
+        sys.exit(f"'{folder.name}' 폴더에 사진이 없습니다. (jpg/png/webp/svg)")
     if len(images) > 10:
         sys.exit(f"'{folder.name}' 폴더 사진이 {len(images)}장입니다. 인스타는 최대 10장까지라 줄여 주세요.")
     cap = folder / "캡션.txt"
@@ -50,7 +54,40 @@ def clamp_ratio(w, h):
     return min(max(w / h, 0.8), 1.91)
 
 
+def svg_size(src):
+    root = ET.parse(src).getroot()
+    w, h = root.get("width", ""), root.get("height", "")
+    if re.fullmatch(r"[\d.]+(px)?", w) and re.fullmatch(r"[\d.]+(px)?", h):
+        return round(float(w.rstrip("px"))), round(float(h.rstrip("px")))
+    vb = (root.get("viewBox") or "").replace(",", " ").split()
+    if len(vb) == 4:  # 크기에 mm 같은 단위가 있으면 viewBox 비율로 가로 1080px에 맞춤
+        return MAX_W, round(MAX_W * float(vb[3]) / float(vb[2]))
+    sys.exit(f"SVG 크기를 알 수 없습니다: {src} (width·height 또는 viewBox 필요)")
+
+
+def render_svg(src, png):
+    # 카드뉴스 SVG(한글 글꼴·webp 그림 포함)는 브라우저로 그려야 미리보기와 같게 나옴
+    browser = next((b for b in BROWSERS if b and (shutil.which(b) or Path(b).exists())), None)
+    if not browser:
+        sys.exit("SVG를 그릴 크롬/엣지를 찾지 못했습니다. CHROME_PATH 환경변수에 경로를 넣어 주세요.")
+    w, h = svg_size(src)
+    with tempfile.TemporaryDirectory() as profile:  # 이미 열린 브라우저와 섞이지 않게 따로 실행
+        subprocess.run([shutil.which(browser) or browser, "--headless=new", "--disable-gpu", "--no-sandbox",
+                        "--hide-scrollbars", "--force-device-scale-factor=1", f"--user-data-dir={profile}",
+                        f"--window-size={w},{h}", f"--screenshot={Path(png).resolve()}", Path(src).resolve().as_uri()],
+                       check=True, capture_output=True, timeout=120)
+    if not Path(png).exists():
+        sys.exit(f"SVG를 그리지 못했습니다: {src}")
+
+
 def to_jpeg(src, dst):
+    if Path(src).suffix.lower() == ".svg":
+        png = Path(dst).with_suffix(".svg.png")
+        render_svg(src, png)
+        try:
+            return to_jpeg(png, dst)
+        finally:
+            png.unlink(missing_ok=True)
     try:
         img = ImageOps.exif_transpose(Image.open(src)).convert("RGB")  # 휴대폰 사진 회전 정보 반영
     except Exception as e:
