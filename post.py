@@ -7,6 +7,7 @@
 게시물 폴더는 이름 순서대로 하루에 하나씩 올라가고, 올린 폴더 이름은 state.json에 기록된다.
 
 사용: python post.py             # 오늘 아직 안 올렸으면 올림
+      FOLDER=폴더이름 python post.py  # 그 폴더를 지금 바로 올림 (앱의 "인스타 보내기")
       python post.py --preview   # 다음에 올라갈 사진을 preview/ 에 변환만 해 봄 (업로드 안 함)
 """
 import datetime as dt, json, os, re, shutil, subprocess, sys, tempfile, time
@@ -34,8 +35,14 @@ def natural_key(p):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", p.name)]
 
 
-def next_post(state):
+def next_post(state, name=None):
     folders = sorted((p for p in POSTS.iterdir() if p.is_dir()), key=natural_key) if POSTS.exists() else []
+    if name:  # 앱이 보낸 폴더 하나만. 올릴것 바로 아래 폴더만 받는다 ('..' 같은 이름 거절)
+        if POSTS / name not in folders:
+            sys.exit(f"'올릴것/{name}' 폴더가 없습니다.")
+        if name in state["posted"]:
+            sys.exit(f"'{name}'은(는) 이미 올렸습니다.")
+        return POSTS / name
     return next((f for f in folders if f.name not in state["posted"]), None)
 
 
@@ -158,7 +165,8 @@ def publish(urls, caption):
 
 def main():
     state = json.loads(STATE.read_text("utf-8")) if STATE.exists() else {"last_posted": None, "posted": []}
-    folder = next_post(state)
+    name = os.environ.get("FOLDER", "").strip()
+    folder = next_post(state, name or None)
     if "--preview" in sys.argv:
         if not folder:
             sys.exit("올릴 폴더가 없습니다.")
@@ -168,7 +176,7 @@ def main():
         return
 
     today = dt.datetime.now(KST).date()
-    if not is_due(state["last_posted"], today) and os.environ.get("FORCE") != "true":
+    if not name and not is_due(state["last_posted"], today) and os.environ.get("FORCE") != "true":
         print(f"오늘은 이미 올렸습니다 (마지막 게시: {state['last_posted']})")
         return
     if not folder:

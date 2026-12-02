@@ -9,6 +9,10 @@ on:
         description: "오늘 이미 올렸어도 지금 바로 하나 더 올리기"
         type: boolean
         default: false
+      folder:
+        description: "이 폴더를 지금 바로 올리기 (앱의 '인스타 보내기'가 채움, 비우면 다음 순서)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -33,3 +37,4 @@ jobs:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           FORCE: ${{ inputs.force }}
+          FOLDER: ${{ inputs.folder }}

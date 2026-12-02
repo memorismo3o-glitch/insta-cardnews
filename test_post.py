@@ -26,6 +26,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert post.next_post({"posted": []}).name == "1_a"
     assert post.next_post({"posted": ["1_a"]}).name == "2_b"     # 숫자 순서 (10_c 보다 먼저)
     assert post.next_post({"posted": ["1_a", "2_b", "10_c"]}) is None
+    assert post.next_post({"posted": []}, "10_c").name == "10_c"   # 앱이 보낸 폴더는 순서와 상관없이 그 폴더
+    for bad, state in [("없는폴더", []), ("..", []), ("1_a/../2_b", []), ("2_b", ["2_b"])]:
+        try:
+            post.next_post({"posted": state}, bad)
+            raise AssertionError(f"거절해야 함: {bad}")
+        except SystemExit:
+            pass
 
     images, caption = post.read_post(a)
     assert [p.name for p in images] == ["2.jpg", "10.png"] and caption == "안녕 #테스트"
